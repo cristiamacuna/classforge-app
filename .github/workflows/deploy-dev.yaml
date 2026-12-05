@@ -1,0 +1,64 @@
+name: Deploy To Dev
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: Release manifest id to deploy to dev
+        required: true
+        type: string
+
+jobs:
+  deploy:
+    name: Deploy release to classforge-dev
+    runs-on: ubuntu-latest
+    environment: development
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Load release manifest
+        run: |
+          mkdir -p .tmp
+          cp ".github/releases/${{ inputs.release_id }}.json" .tmp/release-manifest.json
+          jq -e '.release_id == "${{ inputs.release_id }}"' .tmp/release-manifest.json > /dev/null
+      - name: Update dev Helm values
+        run: |
+          MANIFEST=.tmp/release-manifest.json
+          GATEWAY_TAG="$(jq -r '.tags.gateway' "$MANIFEST")"
+          AI_SERVICE_TAG="$(jq -r '.tags.aiService' "$MANIFEST")"
+          CLASS_SERVICE_TAG="$(jq -r '.tags.classService' "$MANIFEST")"
+          ORAL_EXAM_SERVICE_TAG="$(jq -r '.tags.oralExamService' "$MANIFEST")"
+          FRONTEND_TAG="$(jq -r '.tags.frontendDev' "$MANIFEST")"
+          JOB_IMAGE="$(jq -r '.images.oralExamProcessor' "$MANIFEST")"
+
+          sed -i "/classService:/,/gateway:/ s|tag: .*|tag: ${CLASS_SERVICE_TAG}|" helm/classforge/values-dev.yaml
+          sed -i "/gateway:/,/aiService:/ s|tag: .*|tag: ${GATEWAY_TAG}|" helm/classforge/values-dev.yaml
+          sed -i "/aiService:/,/frontend:/ s|tag: .*|tag: ${AI_SERVICE_TAG}|" helm/classforge/values-dev.yaml
+          sed -i "/frontend:/,/oralExamService:/ s|tag: .*|tag: ${FRONTEND_TAG}|" helm/classforge/values-dev.yaml
+          sed -i "/oralExamService:/,/ingress:/ s|tag: .*|tag: ${ORAL_EXAM_SERVICE_TAG}|" helm/classforge/values-dev.yaml
+          sed -i "s|^  AZURE_JOB_IMAGE: .*|  AZURE_JOB_IMAGE: ${JOB_IMAGE}|" helm/classforge/values-dev.yaml
+      - name: Commit and push dev deployment
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add helm/classforge/values-dev.yaml
+          git diff --cached --quiet && exit 0
+          git commit -m "chore: deploy release ${{ inputs.release_id }} to dev [skip ci]"
+          git push origin main
+      - name: Deployment summary
+        run: |
+          MANIFEST=.tmp/release-manifest.json
+          {
+            echo "## Dev Deployment"
+            echo ""
+            echo "- Release ID: \`${{ inputs.release_id }}\`"
+            echo "- Source ref: \`$(jq -r '.source_ref' "$MANIFEST")\`"
+            echo "- Source SHA: \`$(jq -r '.source_sha' "$MANIFEST")\`"
+            echo "- Target branch: \`main\`"
+            echo "- Argo application: \`dev-classforge\`"
+          } >> "$GITHUB_STEP_SUMMARY"

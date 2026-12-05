@@ -1,0 +1,372 @@
+name: Release Images
+
+# Set the Actions variable CONTAINER_REGISTRY to the registry host
+# (for example myregistry.azurecr.io). Store the registry username and
+# password in secrets ACR_USERNAME and ACR_PASSWORD.
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Branch, tag, or commit SHA to build
+        required: true
+        default: main
+        type: string
+      release_id:
+        description: Immutable release id used for every image tag in this release
+        required: true
+        type: string
+
+env:
+  REGISTRY: ${{ vars.CONTAINER_REGISTRY }}
+
+jobs:
+  prepare:
+    name: Resolve Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      source_ref: ${{ steps.meta.outputs.source_ref }}
+      source_sha: ${{ steps.meta.outputs.source_sha }}
+      release_id: ${{ steps.meta.outputs.release_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref }}
+          fetch-depth: 0
+      - name: Require container registry
+        run: |
+          if [ -z "${REGISTRY}" ]; then
+            echo "Set the Actions variable CONTAINER_REGISTRY to your image registry host (for example myregistry.azurecr.io)." >&2
+            exit 1
+          fi
+      - name: Validate release inputs
+        id: meta
+        run: |
+          RELEASE_ID="${{ inputs.release_id }}"
+          if ! echo "$RELEASE_ID" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+            echo "release_id may only contain letters, numbers, dots, underscores, and dashes" >&2
+            exit 1
+          fi
+          echo "source_ref=${{ inputs.source_ref }}" >> "$GITHUB_OUTPUT"
+          echo "source_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "release_id=${RELEASE_ID}" >> "$GITHUB_OUTPUT"
+      - name: Release summary
+        run: |
+          {
+            echo "## Release Metadata"
+            echo ""
+            echo "- Source ref: \`${{ inputs.source_ref }}\`"
+            echo "- Source SHA: \`${{ steps.meta.outputs.source_sha }}\`"
+            echo "- Release ID: \`${{ inputs.release_id }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build-backend-amd64:
+    name: Build ${{ matrix.name }} (amd64)
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - name: gateway
+            context: ./backend/gateway
+            image: ${{ vars.CONTAINER_REGISTRY }}/gateway
+          - name: ai-service
+            context: ./backend/ai-service
+            image: ${{ vars.CONTAINER_REGISTRY }}/ai-service
+          - name: class-service
+            context: ./backend/class-service
+            image: ${{ vars.CONTAINER_REGISTRY }}/class-service
+          - name: oral-exam-service
+            context: ./backend/oral-exam-service
+            image: ${{ vars.CONTAINER_REGISTRY }}/oral-exam-service
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+      - uses: docker/build-push-action@v5
+        with:
+          context: ${{ matrix.context }}
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ matrix.image }}:${{ needs.prepare.outputs.release_id }}-amd64
+
+  build-backend-arm64:
+    name: Build ${{ matrix.name }} (arm64)
+    needs: prepare
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      matrix:
+        include:
+          - name: gateway
+            context: ./backend/gateway
+            image: ${{ vars.CONTAINER_REGISTRY }}/gateway
+          - name: ai-service
+            context: ./backend/ai-service
+            image: ${{ vars.CONTAINER_REGISTRY }}/ai-service
+          - name: class-service
+            context: ./backend/class-service
+            image: ${{ vars.CONTAINER_REGISTRY }}/class-service
+          - name: oral-exam-service
+            context: ./backend/oral-exam-service
+            image: ${{ vars.CONTAINER_REGISTRY }}/oral-exam-service
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+      - uses: docker/build-push-action@v5
+        with:
+          context: ${{ matrix.context }}
+          platforms: linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ matrix.image }}:${{ needs.prepare.outputs.release_id }}-arm64
+
+  merge-backend-manifests:
+    name: Merge ${{ matrix.name }} Multi-Arch Manifest
+    needs: [prepare, build-backend-amd64, build-backend-arm64]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - name: gateway
+            image: ${{ vars.CONTAINER_REGISTRY }}/gateway
+          - name: ai-service
+            image: ${{ vars.CONTAINER_REGISTRY }}/ai-service
+          - name: class-service
+            image: ${{ vars.CONTAINER_REGISTRY }}/class-service
+          - name: oral-exam-service
+            image: ${{ vars.CONTAINER_REGISTRY }}/oral-exam-service
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+      - name: Create manifest
+        run: |
+          docker manifest create ${{ matrix.image }}:${{ needs.prepare.outputs.release_id }} \
+            ${{ matrix.image }}:${{ needs.prepare.outputs.release_id }}-amd64 \
+            ${{ matrix.image }}:${{ needs.prepare.outputs.release_id }}-arm64
+          docker manifest push ${{ matrix.image }}:${{ needs.prepare.outputs.release_id }}
+
+  build-oral-exam-processor:
+    name: Build oral-exam-processor (amd64)
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+      - uses: docker/build-push-action@v5
+        with:
+          context: ./backend/oral-exam-service
+          file: ./backend/oral-exam-service/Dockerfile.processor
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ env.REGISTRY }}/oral-exam-processor:${{ needs.prepare.outputs.release_id }}
+
+  build-frontend-amd64:
+    name: Build frontend ${{ matrix.env_name }} (amd64)
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - env_name: dev
+            tag_suffix: dev
+            clerk_key_secret: VITE_CLERK_PUBLISHABLE_KEY_DEV
+            api_url_secret: VITE_API_URL_DEV
+          - env_name: prod
+            tag_suffix: prod
+            clerk_key_secret: VITE_CLERK_PUBLISHABLE_KEY_PROD
+            api_url_secret: VITE_API_URL_PROD
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+      - uses: docker/build-push-action@v5
+        with:
+          context: ./frontend
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ env.REGISTRY }}/frontend:${{ needs.prepare.outputs.release_id }}-${{ matrix.tag_suffix }}-amd64
+          build-args: |
+            VITE_CLERK_PUBLISHABLE_KEY=${{ secrets[matrix.clerk_key_secret] }}
+            VITE_API_URL=${{ secrets[matrix.api_url_secret] }}
+
+  build-frontend-arm64:
+    name: Build frontend ${{ matrix.env_name }} (arm64)
+    needs: prepare
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      matrix:
+        include:
+          - env_name: dev
+            tag_suffix: dev
+            clerk_key_secret: VITE_CLERK_PUBLISHABLE_KEY_DEV
+            api_url_secret: VITE_API_URL_DEV
+          - env_name: prod
+            tag_suffix: prod
+            clerk_key_secret: VITE_CLERK_PUBLISHABLE_KEY_PROD
+            api_url_secret: VITE_API_URL_PROD
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+      - uses: docker/build-push-action@v5
+        with:
+          context: ./frontend
+          platforms: linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ env.REGISTRY }}/frontend:${{ needs.prepare.outputs.release_id }}-${{ matrix.tag_suffix }}-arm64
+          build-args: |
+            VITE_CLERK_PUBLISHABLE_KEY=${{ secrets[matrix.clerk_key_secret] }}
+            VITE_API_URL=${{ secrets[matrix.api_url_secret] }}
+
+  merge-frontend-manifests:
+    name: Merge frontend ${{ matrix.tag_suffix }} manifest
+    needs: [prepare, build-frontend-amd64, build-frontend-arm64]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - tag_suffix: dev
+          - tag_suffix: prod
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+      - name: Create manifest
+        run: |
+          docker manifest create ${{ env.REGISTRY }}/frontend:${{ needs.prepare.outputs.release_id }}-${{ matrix.tag_suffix }} \
+            ${{ env.REGISTRY }}/frontend:${{ needs.prepare.outputs.release_id }}-${{ matrix.tag_suffix }}-amd64 \
+            ${{ env.REGISTRY }}/frontend:${{ needs.prepare.outputs.release_id }}-${{ matrix.tag_suffix }}-arm64
+          docker manifest push ${{ env.REGISTRY }}/frontend:${{ needs.prepare.outputs.release_id }}-${{ matrix.tag_suffix }}
+
+  create-release-manifest:
+    name: Create Release Manifest
+    needs:
+      - prepare
+      - merge-backend-manifests
+      - build-oral-exam-processor
+      - merge-frontend-manifests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write release manifest
+        run: |
+          mkdir -p out
+          cat > out/release-manifest.json <<EOF
+          {
+            "release_id": "${{ needs.prepare.outputs.release_id }}",
+            "source_ref": "${{ needs.prepare.outputs.source_ref }}",
+            "source_sha": "${{ needs.prepare.outputs.source_sha }}",
+            "created_at": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")",
+            "images": {
+              "gateway": "${{ env.REGISTRY }}/gateway:${{ needs.prepare.outputs.release_id }}",
+              "aiService": "${{ env.REGISTRY }}/ai-service:${{ needs.prepare.outputs.release_id }}",
+              "classService": "${{ env.REGISTRY }}/class-service:${{ needs.prepare.outputs.release_id }}",
+              "oralExamService": "${{ env.REGISTRY }}/oral-exam-service:${{ needs.prepare.outputs.release_id }}",
+              "oralExamProcessor": "${{ env.REGISTRY }}/oral-exam-processor:${{ needs.prepare.outputs.release_id }}",
+              "frontendDev": "${{ env.REGISTRY }}/frontend:${{ needs.prepare.outputs.release_id }}-dev",
+              "frontendProd": "${{ env.REGISTRY }}/frontend:${{ needs.prepare.outputs.release_id }}-prod"
+            },
+            "tags": {
+              "gateway": "${{ needs.prepare.outputs.release_id }}",
+              "aiService": "${{ needs.prepare.outputs.release_id }}",
+              "classService": "${{ needs.prepare.outputs.release_id }}",
+              "oralExamService": "${{ needs.prepare.outputs.release_id }}",
+              "oralExamProcessor": "${{ needs.prepare.outputs.release_id }}",
+              "frontendDev": "${{ needs.prepare.outputs.release_id }}-dev",
+              "frontendProd": "${{ needs.prepare.outputs.release_id }}-prod"
+            }
+          }
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-manifest-${{ needs.prepare.outputs.release_id }}
+          path: out/release-manifest.json
+          if-no-files-found: error
+      - name: Release summary
+        run: |
+          {
+            echo "## Release Manifest"
+            echo ""
+            echo "- Artifact: \`release-manifest-${{ needs.prepare.outputs.release_id }}\`"
+            echo "- Release ID: \`${{ needs.prepare.outputs.release_id }}\`"
+            echo "- Source SHA: \`${{ needs.prepare.outputs.source_sha }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-release-manifest:
+    name: Publish Release Manifest
+    needs: [prepare, create-release-manifest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-manifest-${{ needs.prepare.outputs.release_id }}
+          path: out
+      - name: Commit manifest to main
+        run: |
+          mkdir -p .github/releases
+          TARGET=".github/releases/${{ needs.prepare.outputs.release_id }}.json"
+          if [ -f "$TARGET" ]; then
+            echo "Release manifest already exists: $TARGET" >&2
+            exit 1
+          fi
+          mv out/release-manifest.json "$TARGET"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add "$TARGET"
+          git commit -m "chore: publish release manifest ${{ needs.prepare.outputs.release_id }} [skip ci]"
+          git push origin main
+      - name: Manifest summary
+        run: |
+          {
+            echo "## Published Release"
+            echo ""
+            echo "- Manifest file: \`.github/releases/${{ needs.prepare.outputs.release_id }}.json\` on \`main\`"
+            echo "- Next step: run the manual deploy workflow for dev or prod with release id \`${{ needs.prepare.outputs.release_id }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

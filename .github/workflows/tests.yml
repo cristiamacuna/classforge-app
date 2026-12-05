@@ -1,0 +1,181 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  pull-requests: read
+
+
+jobs:
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+      class-service: ${{ steps.filter.outputs.class-service }}
+      oral-exam-service: ${{ steps.filter.outputs.oral-exam-service }}
+      ai-service: ${{ steps.filter.outputs.ai-service }}
+      gateway: ${{ steps.filter.outputs.gateway }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            frontend:
+              - 'frontend/**'
+            class-service:
+              - 'backend/class-service/**'
+            oral-exam-service:
+              - 'backend/oral-exam-service/**'
+            ai-service:
+              - 'backend/ai-service/**'
+            gateway:
+              - 'backend/gateway/**'
+
+  test-frontend:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.frontend == 'true'
+    # ubuntu-latest is 26.04. Playwright 1.59 has no Chromium build for that image.
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+        working-directory: frontend
+      - name: Run Vitest unit tests
+        run: npm run test
+        working-directory: frontend
+      - name: Install Playwright browsers
+        run: npx playwright install chromium --with-deps
+        working-directory: frontend
+      - name: Build for preview
+        run: npm run build
+        working-directory: frontend
+        env:
+          VITE_API_URL: http://localhost:8080
+          VITE_CLASS_SERVICE_URL: http://localhost:8081
+      - name: Start Vite preview
+        run: |
+          npx vite preview --port 5173 >/tmp/vite-preview.log 2>&1 &
+          echo $! > /tmp/vite-preview.pid
+        working-directory: frontend
+      - name: Wait for preview to be ready
+        run: npx wait-on http://localhost:5173 --timeout 30000
+        working-directory: frontend
+      - name: Run Playwright smoke tests
+        run: E2E_BASE_URL=http://localhost:5173 npx playwright test --project=smoke
+        working-directory: frontend
+      - name: Stop Vite preview
+        if: always()
+        run: |
+          if [ -f /tmp/vite-preview.pid ]; then
+            kill "$(cat /tmp/vite-preview.pid)" || true
+          fi
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: frontend/playwright-report
+
+  test-class-service:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.class-service == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Go
+        uses: actions/setup-go@v4
+        with:
+          go-version: '1.24'
+          cache: true
+      - name: Install gcc
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc
+      - name: Run Go tests
+        run: CGO_ENABLED=1 go test ./... -v -timeout 60s
+        working-directory: backend/class-service
+
+  test-oral-exam-service:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.oral-exam-service == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Go
+        uses: actions/setup-go@v4
+        with:
+          go-version: '1.24'
+          cache: true
+      - name: Install gcc
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc
+      - name: Run Go tests
+        run: CGO_ENABLED=1 go test ./... -v -timeout 60s
+        working-directory: backend/oral-exam-service
+
+  test-ai-service:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.ai-service == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Go
+        uses: actions/setup-go@v4
+        with:
+          go-version: '1.24'
+          cache: true
+      - name: Install gcc
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc
+      - name: Run Go tests
+        run: CGO_ENABLED=1 go test ./... -v -timeout 60s
+        working-directory: backend/ai-service
+
+  test-gateway:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.gateway == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Go
+        uses: actions/setup-go@v4
+        with:
+          go-version: '1.24'
+          cache: true
+      - name: Run Go tests
+        run: go test ./... -v -timeout 30s
+        working-directory: backend/gateway
+
+  summary:
+    name: Summary
+    needs: [test-frontend, test-class-service, test-oral-exam-service, test-ai-service, test-gateway]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report results
+        run: |
+          echo "Frontend:           ${{ needs.test-frontend.result }}"
+          echo "Class service:      ${{ needs.test-class-service.result }}"
+          echo "Oral exam service:  ${{ needs.test-oral-exam-service.result }}"
+          echo "AI service:         ${{ needs.test-ai-service.result }}"
+          echo "Gateway:            ${{ needs.test-gateway.result }}"

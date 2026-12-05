@@ -1,0 +1,16 @@
+{{- if .Values.persistence.oralExamUploads.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Values.persistence.oralExamUploads.name }}
+  namespace: {{ .Values.namespace.name }}
+  labels:
+    {{- include "classforge.labels" . | nindent 4 }}
+    app.kubernetes.io/component: oral-exam-service
+spec:
+  accessModes:
+    {{- toYaml .Values.persistence.oralExamUploads.accessModes | nindent 4 }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.oralExamUploads.size }}
+{{- end }}

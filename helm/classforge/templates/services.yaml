@@ -1,0 +1,21 @@
+{{- range $key, $app := .Values.apps }}
+{{- if $app.service.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $app.name }}
+  namespace: {{ $.Values.namespace.name }}
+  labels:
+    {{- include "classforge.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $app.name }}
+spec:
+  selector:
+    {{- include "classforge.selectorLabels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $app.name }}
+  ports:
+    - name: http
+      port: {{ $app.service.port }}
+      targetPort: {{ $app.service.targetPort }}
+---
+{{- end }}
+{{- end }}

@@ -1,0 +1,24 @@
+{
+  "release_id": "2026-10-21-domain-1",
+  "source_ref": "main",
+  "source_sha": "e1de8d57a4db1782208db441a969fa99569a468a",
+  "created_at": "2026-10-22T05:02:17Z",
+  "images": {
+    "gateway": "YOUR_REGISTRY.azurecr.io/gateway:2026-10-21-domain-1",
+    "aiService": "YOUR_REGISTRY.azurecr.io/ai-service:2026-10-21-domain-1",
+    "classService": "YOUR_REGISTRY.azurecr.io/class-service:2026-10-21-domain-1",
+    "oralExamService": "YOUR_REGISTRY.azurecr.io/oral-exam-service:2026-10-21-domain-1",
+    "oralExamProcessor": "YOUR_REGISTRY.azurecr.io/oral-exam-processor:2026-10-21-domain-1",
+    "frontendDev": "YOUR_REGISTRY.azurecr.io/frontend:2026-10-21-domain-1-dev",
+    "frontendProd": "YOUR_REGISTRY.azurecr.io/frontend:2026-10-21-domain-1-prod"
+  },
+  "tags": {
+    "gateway": "2026-10-21-domain-1",
+    "aiService": "2026-10-21-domain-1",
+    "classService": "2026-10-21-domain-1",
+    "oralExamService": "2026-10-21-domain-1",
+    "oralExamProcessor": "2026-10-21-domain-1",
+    "frontendDev": "2026-10-21-domain-1-dev",
+    "frontendProd": "2026-10-21-domain-1-prod"
+  }
+}

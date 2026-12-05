@@ -1,0 +1,72 @@
+# Patch argocd-cm to teach ArgoCD how to evaluate ExternalSecret and Ingress health.
+#
+# Without this, ArgoCD:
+# - cannot read the ESO CRD status and marks both classforge-secrets and
+#   acr-pull-secret as "Progressing" indefinitely
+# - treats Traefik-managed Ingress resources as "Progressing" when they do not
+#   publish a load balancer address into status.loadBalancer
+#
+# HOW TO APPLY (manual — this file is excluded from ArgoCD auto-sync):
+#
+#   kubectl patch configmap argocd-cm -n argocd --patch-file infra/argocd/argocd-cm-health-patch.yaml
+#
+# Then restart the application controller to pick up the change:
+#
+#   kubectl rollout restart deployment argocd-applicationset-controller -n argocd
+#   kubectl rollout restart statefulset argocd-application-controller -n argocd
+#
+# IMPORTANT NOTES:
+# - kubectl patch --patch-file does a strategic merge, so existing entries in
+#   argocd-cm are preserved. Do NOT use kubectl apply — it would overwrite.
+# - If you already have custom health checks in argocd-cm, add only the
+#   relevant resource.customizations.health.* keys to the existing data block
+#   manually to avoid clobbering other entries.
+# - The health check targets the API group 'external-secrets.io' which covers
+#   both v1 and v1beta1 ExternalSecret resources.
+# - After applying, give ArgoCD ~30s to re-evaluate. The classforge app should
+#   move from Progressing → Healthy once both ExternalSecrets report Ready=True.
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cm
+  namespace: argocd
+data:
+  resource.customizations.health.external-secrets.io_ExternalSecret: |
+    hs = {}
+    if obj.status == nil or obj.status.conditions == nil then
+      hs.status = "Progressing"
+      hs.message = "Waiting for ExternalSecret to be reconciled"
+      return hs
+    end
+    for _, condition in ipairs(obj.status.conditions) do
+      if condition.type == "Ready" then
+        if condition.status == "True" then
+          hs.status = "Healthy"
+          hs.message = condition.message or "Secret synced"
+          return hs
+        elseif condition.status == "False" then
+          hs.status = "Degraded"
+          hs.message = condition.message or "ExternalSecret failed to sync"
+          return hs
+        end
+      end
+    end
+    hs.status = "Progressing"
+    hs.message = "Waiting for Ready condition"
+    return hs
+  resource.customizations.health.networking.k8s.io_Ingress: |
+    hs = {}
+    if obj.spec == nil or obj.spec.rules == nil or #obj.spec.rules == 0 then
+      hs.status = "Progressing"
+      hs.message = "Waiting for ingress rules"
+      return hs
+    end
+    if obj.status ~= nil and obj.status.loadBalancer ~= nil and obj.status.loadBalancer.ingress ~= nil and #obj.status.loadBalancer.ingress > 0 then
+      hs.status = "Healthy"
+      hs.message = "Ingress address published"
+      return hs
+    end
+    hs.status = "Healthy"
+    hs.message = "Ingress rules configured"
+    return hs

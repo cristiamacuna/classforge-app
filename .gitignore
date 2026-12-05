@@ -1,0 +1,45 @@
+# Global
+.DS_Store
+.env
+.env.*
+!.env.example
+!**/.env.example
+/design
+/experiments
+# Editor & AI assistant personal config
+.vscode/
+.claude/
+
+# Backend: ignore build artifacts and secrets
+/backend/bin/
+/backend/*.exe
+/backend/*.out
+/backend/*.test
+backend/**/*.log
+backend/*.log
+backend/.env
+backend/.env*
+!backend/.env.example
+
+# Frontend: ignore generated/node artifacts and secrets
+/frontend/node_modules/
+/frontend/dist/
+/frontend/dist-ssr/
+frontend/.cache
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
+frontend/coverage/
+*.tsbuildinfo
+
+# Test output anywhere in the tree
+test-results/
+playwright-report/
+blob-report/
+coverage/
+
+# Kubernetes secrets - never commit real secret values
+infra/secrets.yaml

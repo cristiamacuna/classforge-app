@@ -1,0 +1,52 @@
+# Prod overlay. Replace YOUR_* and *.example.com before deploying.
+namespace:
+  name: classforge
+
+vault:
+  enabled: true
+  role: YOUR_VAULT_ROLE_PROD
+  secretPath: kv/YOUR_APP/prod/app
+
+apps:
+  classService:
+    vault:
+      enabled: true
+    image:
+      tag: latest
+  gateway:
+    vault:
+      enabled: true
+    image:
+      tag: latest
+  aiService:
+    vault:
+      enabled: true
+    image:
+      tag: latest
+  frontend:
+    image:
+      tag: latest
+  oralExamService:
+    vault:
+      enabled: true
+    image:
+      tag: latest
+
+config:
+  APP_ENV: prod
+  CORS_ORIGIN: https://classforge.example.com
+  AZURE_JOB_IMAGE: YOUR_REGISTRY.azurecr.io/oral-exam-processor:latest
+
+ingress:
+  tls:
+    secretName: classforge-prod-tls
+    hosts:
+      - classforge.example.com
+      - api.classforge.example.com
+  hosts:
+    - host: classforge.example.com
+      serviceName: frontend
+      servicePort: 80
+    - host: api.classforge.example.com
+      serviceName: gateway
+      servicePort: 8080

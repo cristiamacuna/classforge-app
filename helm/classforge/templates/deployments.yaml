@@ -1,0 +1,79 @@
+{{- range $key, $app := .Values.apps }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $app.name }}
+  namespace: {{ $.Values.namespace.name }}
+  labels:
+    {{- include "classforge.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $app.name }}
+spec:
+  replicas: {{ $app.replicas }}
+  selector:
+    matchLabels:
+      {{- include "classforge.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $app.name }}
+  template:
+    metadata:
+      labels:
+        {{- include "classforge.selectorLabels" $ | nindent 8 }}
+        app.kubernetes.io/component: {{ $app.name }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") $ | sha256sum }}
+        {{- if and $.Values.vault.enabled $app.vault.enabled }}
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/role: {{ $.Values.vault.role | quote }}
+        vault.hashicorp.com/agent-inject-secret-{{ $.Values.vault.injectedFileName }}: {{ $.Values.vault.secretPath | quote }}
+        vault.hashicorp.com/agent-inject-template-{{ $.Values.vault.injectedFileName }}: |
+          {{- include "classforge.vaultTemplate" (dict "secretPath" $.Values.vault.secretPath "keys" $.Values.vault.envKeys) | nindent 10 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "classforge.serviceAccountName" $ }}
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: {{ $app.name }}
+          image: "{{ $app.image.repository }}:{{ $app.image.tag }}"
+          imagePullPolicy: {{ $app.image.pullPolicy }}
+          {{- if and $.Values.vault.enabled $app.vault.enabled }}
+          command:
+            - /bin/sh
+            - -c
+          args:
+            - . /vault/secrets/{{ $.Values.vault.injectedFileName }} && exec {{ join " " $app.command }}
+          {{- end }}
+          ports:
+            - containerPort: {{ $app.containerPort }}
+              name: http
+          envFrom:
+            - configMapRef:
+                name: {{ include "classforge.configMapName" $ }}
+            {{- if and (not (and $.Values.vault.enabled $app.vault.enabled)) $app.secretRef.enabled $.Values.secrets.existingSecretName }}
+            - secretRef:
+                name: {{ $.Values.secrets.existingSecretName }}
+            {{- end }}
+          {{- with $app.readinessProbe }}
+          {{- if .enabled }}
+          readinessProbe:
+            httpGet:
+              path: {{ .path }}
+              port: {{ $app.containerPort }}
+            initialDelaySeconds: {{ .initialDelaySeconds }}
+            periodSeconds: {{ .periodSeconds }}
+            failureThreshold: {{ .failureThreshold }}
+          {{- end }}
+          {{- end }}
+          resources:
+            {{- toYaml $app.resources | nindent 12 }}
+          {{- with $app.volumeMounts }}
+          volumeMounts:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with $app.volumes }}
+      volumes:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+{{- end }}

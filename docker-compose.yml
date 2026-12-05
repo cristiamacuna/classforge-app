@@ -1,0 +1,134 @@
+# Local defaults are placeholders. Copy .env.example to .env before adding real keys.
+# Docker Compose reads .env automatically when substituting ${VAR} values.
+services:
+  postgres:
+    image: postgres:17
+    container_name: classforge-db
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-classforge}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local-only}
+      POSTGRES_DB: ${POSTGRES_DB:-classforge}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U classforge"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  gateway:
+    build:
+      context: ./backend/gateway
+      dockerfile: Dockerfile
+    container_name: classforge-gateway
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: "8080"
+      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY}
+      CLASS_SERVICE_URL: http://class-service:8081
+      AI_SERVICE_URL: http://ai-service:8082
+      ORAL_EXAM_SERVICE_URL: http://oral-exam-service:8083
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+    depends_on:
+      - class-service
+      - ai-service
+      - oral-exam-service
+
+  class-service:
+    build:
+      context: ./backend/class-service
+      dockerfile: Dockerfile
+    container_name: classforge-class-service
+    restart: unless-stopped
+    ports:
+      - "8081:8081"
+    environment:
+      PORT: "8081"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: classforge
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local-only}
+      DB_NAME: classforge
+      DB_SSLMODE: disable
+      ORAL_EXAM_SERVICE_URL: http://oral-exam-service:8083
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  ai-service:
+    build:
+      context: ./backend/ai-service
+      dockerfile: Dockerfile
+    container_name: classforge-ai-service
+    restart: unless-stopped
+    ports:
+      - "8082:8082"
+    environment:
+      PORT: "8082"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: classforge
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local-only}
+      DB_NAME: classforge
+      DB_SSLMODE: disable
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT}
+      AZURE_OPENAI_KEY: ${OPENAI_API_KEY}
+      AZURE_OPENAI_DEPLOYMENT: ${AZURE_OPENAI_DEPLOYMENT:-gpt-4o}
+      AZURE_OPENAI_MINI_DEPLOYMENT: ${AZURE_OPENAI_MINI_DEPLOYMENT:-gpt-4o-mini}
+      AZURE_OPENAI_API_VERSION: ${AZURE_OPENAI_API_VERSION:-2024-02-01}
+      AZURE_OPENAI_TRANSCRIPTION_API_VERSION: ${AZURE_OPENAI_TRANSCRIPTION_API_VERSION:-2024-02-01}
+      AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING}
+      UNSPLASH_ACCESS_KEY: ${UNSPLASH_ACCESS_KEY}
+      CLASS_SERVICE_URL: http://class-service:8081
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  oral-exam-service:
+    build:
+      context: ./backend/oral-exam-service
+      dockerfile: Dockerfile.processor
+    container_name: classforge-oral-exam-service
+    restart: unless-stopped
+    ports:
+      - "8083:8083"
+    environment:
+      PORT: "8083"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: classforge
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local-only}
+      DB_NAME: classforge
+      DB_SSLMODE: disable
+      UPLOAD_DIR: /app/uploads
+      SPEECH_KEY: ${SPEECH_KEY}
+      SPEECH_REGION: ${SPEECH_REGION}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT}
+      AZURE_OPENAI_DEPLOYMENT: ${AZURE_OPENAI_DEPLOYMENT:-gpt-4o}
+      AZURE_OPENAI_MINI_DEPLOYMENT: ${AZURE_OPENAI_MINI_DEPLOYMENT:-gpt-4o-mini}
+      AZURE_OPENAI_API_VERSION: ${AZURE_OPENAI_API_VERSION:-2024-02-01}
+      AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING}
+      AZURE_STORAGE_CONTAINER: ${AZURE_STORAGE_CONTAINER:-oral-exams}
+      JOB_SECRET: ${JOB_SECRET}
+      CALLBACK_URL: ${CALLBACK_URL}
+      AZURE_SUBSCRIPTION_ID: ${AZURE_SUBSCRIPTION_ID}
+      AZURE_RESOURCE_GROUP: ${AZURE_RESOURCE_GROUP}
+      AZURE_JOB_NAME: ${AZURE_JOB_NAME}
+      CLASS_SERVICE_URL: http://class-service:8081
+    volumes:
+      - oral_exam_uploads:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+
+volumes:
+  pgdata:
+  oral_exam_uploads:

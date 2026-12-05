@@ -1,0 +1,263 @@
+# Public placeholders. Replace every YOUR_* value and every *.example.com host
+# before deploying. Do not commit real subscription IDs, hostnames, registry
+# names, Vault paths, or secret values. Runtime secrets belong in Vault or in
+# the Kubernetes Secret named by secrets.existingSecretName. See README.md.
+namespace:
+  create: false
+  name: classforge
+
+nameOverride: ""
+fullnameOverride: ""
+
+imagePullSecrets:
+  - name: acr-pull-secret
+
+serviceAccount:
+  create: true
+  name: classforge-app
+  annotations: {}
+
+vault:
+  enabled: false
+  role: ""
+  secretPath: ""
+  injectedFileName: app-env
+  envKeys:
+    - DB_PASSWORD
+    - CLERK_SECRET_KEY
+    - OPENAI_API_KEY
+    - AZURE_OPENAI_API_KEY
+    - AZURE_OPENAI_KEY
+    - AZURE_OPENAI_ENDPOINT
+    - AZURE_OPENAI_TRANSCRIPTION_DEPLOYMENT
+    - AZURE_OPENAI_DEPLOYMENT
+    - AZURE_OPENAI_API_VERSION
+    - AZURE_OPENAI_TRANSCRIPTION_API_VERSION
+    - UNSPLASH_ACCESS_KEY
+    - SPEECH_KEY
+    - SPEECH_REGION
+    - AZURE_STORAGE_CONNECTION_STRING
+    - AZURE_STORAGE_CONTAINER
+    - JOB_SECRET
+    - CALLBACK_URL
+    - AZURE_CLIENT_ID
+    - AZURE_CLIENT_SECRET
+    - AZURE_TENANT_ID
+    - IMPERSONATE_SECRET
+
+secrets:
+  existingSecretName: classforge-secrets
+
+config:
+  APP_ENV: prod
+  DB_HOST: postgres.example.com
+  DB_PORT: "5432"
+  DB_USER: classforge
+  DB_NAME: classforge
+  CLASS_SERVICE_URL: http://class-service:8081
+  AI_SERVICE_URL: http://ai-service:8082
+  ORAL_EXAM_SERVICE_URL: http://oral-exam-service:8083
+  CORS_ORIGIN: https://classforge.example.com
+  UPLOAD_DIR: /app/uploads
+  AZURE_OPENAI_TRANSCRIPTION_DEPLOYMENT: gpt-4o-transcribe
+  AZURE_OPENAI_API_VERSION: 2024-02-01
+  AZURE_OPENAI_TRANSCRIPTION_API_VERSION: 2024-02-01
+  AZURE_OPENAI_MINI_DEPLOYMENT: gpt-4o-mini
+  AZURE_STORAGE_CONTAINER: oral-exams
+  AZURE_RESOURCE_GROUP: YOUR_AZURE_RESOURCE_GROUP
+  AZURE_JOB_NAME: oral-exam-processor
+  AZURE_SUBSCRIPTION_ID: YOUR_AZURE_SUBSCRIPTION_ID
+
+apps:
+  classService:
+    name: class-service
+    replicas: 2
+    command:
+      - ./class-service
+    secretRef:
+      enabled: true
+    vault:
+      enabled: false
+    image:
+      repository: YOUR_REGISTRY.azurecr.io/class-service
+      tag: latest
+      pullPolicy: Always
+    containerPort: 8081
+    service:
+      enabled: true
+      port: 8081
+      targetPort: 8081
+    readinessProbe:
+      enabled: true
+      path: /api/health
+      initialDelaySeconds: 5
+      periodSeconds: 10
+      failureThreshold: 3
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 300m
+        memory: 256Mi
+
+  gateway:
+    name: gateway
+    replicas: 2
+    command:
+      - ./gateway
+    secretRef:
+      enabled: true
+    vault:
+      enabled: false
+    image:
+      repository: YOUR_REGISTRY.azurecr.io/gateway
+      tag: latest
+      pullPolicy: Always
+    containerPort: 8080
+    service:
+      enabled: true
+      port: 8080
+      targetPort: 8080
+    readinessProbe:
+      enabled: true
+      path: /api/health
+      initialDelaySeconds: 5
+      periodSeconds: 10
+      failureThreshold: 3
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 300m
+        memory: 256Mi
+
+  aiService:
+    name: ai-service
+    replicas: 2
+    command:
+      - ./ai-service
+    secretRef:
+      enabled: true
+    vault:
+      enabled: false
+    image:
+      repository: YOUR_REGISTRY.azurecr.io/ai-service
+      tag: latest
+      pullPolicy: Always
+    containerPort: 8082
+    service:
+      enabled: true
+      port: 8082
+      targetPort: 8082
+    readinessProbe:
+      enabled: true
+      path: /api/health
+      initialDelaySeconds: 5
+      periodSeconds: 10
+      failureThreshold: 3
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 300m
+        memory: 256Mi
+
+  frontend:
+    name: frontend
+    replicas: 2
+    secretRef:
+      enabled: false
+    vault:
+      enabled: false
+    image:
+      repository: YOUR_REGISTRY.azurecr.io/frontend
+      tag: latest
+      pullPolicy: Always
+    containerPort: 80
+    service:
+      enabled: true
+      port: 80
+      targetPort: 80
+    readinessProbe:
+      enabled: true
+      path: /
+      initialDelaySeconds: 5
+      periodSeconds: 10
+      failureThreshold: 3
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 300m
+        memory: 256Mi
+
+  oralExamService:
+    name: oral-exam-service
+    replicas: 1
+    command:
+      - ./oral-exam-service
+    secretRef:
+      enabled: true
+    vault:
+      enabled: false
+    image:
+      repository: YOUR_REGISTRY.azurecr.io/oral-exam-service
+      tag: latest
+      pullPolicy: Always
+    containerPort: 8083
+    service:
+      enabled: true
+      port: 8083
+      targetPort: 8083
+    readinessProbe:
+      enabled: true
+      path: /api/health
+      initialDelaySeconds: 5
+      periodSeconds: 10
+      failureThreshold: 3
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 300m
+        memory: 256Mi
+    volumeMounts:
+      - name: uploads
+        mountPath: /app/uploads
+    volumes:
+      - name: uploads
+        persistentVolumeClaim:
+          claimName: oral-exam-uploads
+
+persistence:
+  oralExamUploads:
+    enabled: true
+    name: oral-exam-uploads
+    accessModes:
+      - ReadWriteOnce
+    size: 10Gi
+
+ingress:
+  enabled: true
+  className: traefik
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+  tls:
+    enabled: true
+    secretName: classforge-tls
+    hosts:
+      - classforge.example.com
+      - api.classforge.example.com
+  hosts:
+    - host: classforge.example.com
+      serviceName: frontend
+      servicePort: 80
+    - host: api.classforge.example.com
+      serviceName: gateway
+      servicePort: 8080

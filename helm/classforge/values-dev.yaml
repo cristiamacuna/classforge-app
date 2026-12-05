@@ -1,0 +1,56 @@
+# Dev overlay. Replace YOUR_* and *.example.com before deploying.
+namespace:
+  name: dev-classforge
+
+vault:
+  enabled: true
+  role: YOUR_VAULT_ROLE_DEV
+  secretPath: kv/YOUR_APP/dev/app
+
+config:
+  APP_ENV: dev
+  CORS_ORIGIN: https://dev.classforge.example.com
+  DB_NAME: classforge-dev
+  AZURE_STORAGE_CONTAINER: oral-exams-dev
+  AZURE_JOB_NAME: oral-exam-processor-dev
+  AZURE_JOB_IMAGE: YOUR_REGISTRY.azurecr.io/oral-exam-processor:latest
+  CALLBACK_URL: https://api.dev.classforge.example.com
+
+apps:
+  classService:
+    vault:
+      enabled: true
+    image:
+      tag: latest
+  gateway:
+    vault:
+      enabled: true
+    image:
+      tag: latest
+  aiService:
+    vault:
+      enabled: true
+    image:
+      tag: latest
+  frontend:
+    image:
+      tag: latest
+  oralExamService:
+    vault:
+      enabled: true
+    image:
+      tag: latest
+
+ingress:
+  tls:
+    secretName: classforge-dev-tls
+    hosts:
+      - dev.classforge.example.com
+      - api.dev.classforge.example.com
+  hosts:
+    - host: dev.classforge.example.com
+      serviceName: frontend
+      servicePort: 80
+    - host: api.dev.classforge.example.com
+      serviceName: gateway
+      servicePort: 8080
